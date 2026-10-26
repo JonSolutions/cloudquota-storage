@@ -1,0 +1,43 @@
+schema_version = "1.1"
+
+[task]
+name = "cloudquota/storage-logic-defects"
+description = "CloudQuota is a cloud storage quota management tool built for teams tracking usage across multiple buckets. Customers pay per gigabyte against a fixed plan limit, and a handful of real support tickets exposed how badly the underlying math and lifecycle handling had drifted from what the product actually promises: uploads that land exactly on the plan limit get rejected as if they exceeded it, a routine per-gigabyte billing calculation drops a cent due to floating-point rounding, deleted files keep silently counting against the account after they are removed, the on-screen usage bar goes stale after a deletion until the page is manually reloaded, the bucket-delete action does nothing at all despite reports from multiple users, rapid double-clicking the upload button can register the same file twice, an unusually long file name can physically push a bucket card delete button outside the visible layout entirely, and the newly added bucket-rename feature allows a bucket to be created or renamed to a name that another active bucket already has, with no uniqueness check on either action."
+
+
+authors = [{ name = "Morgan Ellis" }]
+keywords = ["react", "express", "storage", "full-stack", "boundary-condition", "floating-point", "layout", "race-condition"]
+
+[metadata]
+category = "bug-fix"
+task_family = "full-stack-defect-bundle"
+source_repo = "cloudquota"
+base_commit = "d958de458686a3ae8d378c42d4123ae6d1ba02ad"
+fail_to_pass_count = 9
+pass_to_pass_count = 3
+skipped_meta_files = []
+
+[verifier]
+timeout_sec = 600.0
+user = "root"
+
+[verifier.env]
+
+[agent]
+timeout_sec = 1800.0
+user = "root"
+
+[solution]
+
+[solution.env]
+
+[environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+gpu_types = []
+allow_internet = true
+
+[environment.env]

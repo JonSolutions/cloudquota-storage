@@ -1,0 +1,152 @@
+diff --git a/backend/server.js b/backend/server.js
+index 7fee040..3d4c3b6 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -20,18 +20,23 @@ app.get('/api/health', (req, res) => {
+   res.json({ status: 'ok' });
+ });
+ 
++/**
++ * Enrich the account's buckets with each bucket's used storage and the
++ * global usage/cost totals, computed from active (non-deleted) files.
++ */
+ app.get('/api/data', (req, res) => {
+   let globalUsedGB = 0;
+   const enrichedBuckets = buckets.map((bucket) => {
++    const activeFiles = bucket.files.filter((f) => !f.deleted);
+     let bucketSize = 0;
+-    bucket.files.forEach((f) => {
++    activeFiles.forEach((f) => {
+       bucketSize += f.sizeGB;
+       globalUsedGB += f.sizeGB;
+     });
+-    return { ...bucket, bucketSize, files: bucket.files.filter((f) => !f.deleted) };
++    return { ...bucket, bucketSize, files: activeFiles };
+   });
+ 
+-  const totalCost = Math.floor(globalUsedGB * userPlan.costPerGB * 100) / 100;
++  const totalCost = Math.round(globalUsedGB * userPlan.costPerGB * 100) / 100;
+ 
+   res.json({
+     userPlan: { ...userPlan, globalUsedGB, totalCost },
+@@ -39,11 +44,19 @@ app.get('/api/data', (req, res) => {
+   });
+ });
+ 
++function isNameTakenByAnotherBucket(name, excludeId) {
++  const lower = name.toLowerCase();
++  return buckets.some((b) => b.id !== excludeId && b.name.toLowerCase() === lower);
++}
++
+ app.post('/api/buckets', (req, res) => {
+   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+   if (!name) {
+     return res.status(400).json({ error: 'a bucket name is required' });
+   }
++  if (isNameTakenByAnotherBucket(name, null)) {
++    return res.status(400).json({ error: 'a bucket with this name already exists' });
++  }
+   const newBucket = { id: nextBucketId++, name, files: [] };
+   buckets.push(newBucket);
+   res.status(201).json(newBucket);
+@@ -59,12 +72,15 @@ app.put('/api/buckets/:id/rename', (req, res) => {
+   if (!newName) {
+     return res.status(400).json({ error: 'a bucket name is required' });
+   }
++  if (isNameTakenByAnotherBucket(newName, id)) {
++    return res.status(400).json({ error: 'a bucket with this name already exists' });
++  }
+   bucket.name = newName;
+   res.status(200).json(bucket);
+ });
+ 
+ app.delete('/api/buckets/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
+   const index = buckets.findIndex((b) => b.id === id);
+   if (index === -1) {
+     return res.status(404).json({ error: `no bucket with id ${id}` });
+@@ -92,7 +108,10 @@ app.post('/api/buckets/:id/files', (req, res) => {
+     });
+   });
+ 
+-  if (currentGlobalUsed + sizeGB >= userPlan.limitGB) {
++  // A file that brings total usage up to exactly the plan limit must be
++  // accepted -- only a file that would exceed the limit should be
++  // rejected.
++  if (currentGlobalUsed + sizeGB > userPlan.limitGB) {
+     return res.status(400).json({ error: 'storage plan limit exceeded' });
+   }
+ 
+diff --git a/frontend/src/App.css b/frontend/src/App.css
+index 153a769..19e2db4 100644
+--- a/frontend/src/App.css
++++ b/frontend/src/App.css
+@@ -61,7 +61,6 @@ body {
+   border-radius: 8px;
+   margin-bottom: 25px;
+   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+-  overflow: hidden;
+ }
+ 
+ .file-row {
+@@ -71,15 +70,21 @@ body {
+   padding: 10px 0;
+   border-bottom: 1px dashed #e2e8f0;
+   width: 100%;
++  gap: 10px;
+ }
+ 
+ .file-name {
+   white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  min-width: 0;
++  flex-shrink: 1;
+ }
+ 
+ .file-actions {
+   display: flex;
+   align-items: center;
++  flex-shrink: 0;
+ }
+ 
+ input {
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index dd2951d..4298775 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,13 +1,20 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+ function BucketCard({ bucket, uploadForm, onFormChange, onDeleteBucket, onUpload, onDeleteFile, onRenameBucket }) {
++  const isUploadingRef = useRef(false);
+   const [renameValue, setRenameValue] = useState(bucket.name);
+ 
+   async function handleUploadSubmit(e) {
+     e.preventDefault();
+-    await onUpload(bucket.id);
++    if (isUploadingRef.current) return;
++    isUploadingRef.current = true;
++    try {
++      await onUpload(bucket.id);
++    } finally {
++      isUploadingRef.current = false;
++    }
+   }
+ 
+   async function handleRenameSubmit(e) {
+@@ -155,6 +162,10 @@ export default function App() {
+     setError('');
+     try {
+       await api.deleteFile(bucketId, fileId);
++      // Deleting a file changes both the bucket's own usage and the
++      // global usage/cost totals, so the whole dashboard is refreshed
++      // after it.
++      await fetchData();
+     } catch (err) {
+       setError(err.message);
+     }
